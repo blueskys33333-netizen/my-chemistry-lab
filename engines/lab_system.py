@@ -3,10 +3,8 @@
 MY CHEMISTRY LAB
 Lab System Integration
 
-작업 공간, 상호작용, 시각화, 검증 및 상태 엔진을 연결한다.
+작업 공간, 상호작용, 시각화, 검증 및 상태 엔진 통합.
 """
-
-import copy
 
 from .lab_workspace_engine import LabWorkspaceEngine
 from .lab_visual_engine import LabVisualEngine
@@ -25,18 +23,11 @@ class LabSystem:
         self.validation = LabValidationEngine()
         self.state = LabStateEngine()
 
-    # ---------------------------------
-    # 실험실 선택
-    # ---------------------------------
+        self.history_lab = "micro"
 
-    def select_lab(self, lab):
-
-        lab = str(lab).lower()
-
-        self.workspace.select_lab(lab)
-        self.state.set_active_lab(lab)
-
-        return lab
+    # ----------------------------------------
+    # 내부 작업 공간 관리
+    # ----------------------------------------
 
     def _get_lab(self, lab=None):
 
@@ -45,6 +36,7 @@ class LabSystem:
     def _get_workspace(self, lab=None):
 
         lab = self._get_lab(lab)
+
         return self.workspace.get_workspace(lab)
 
     def _save_workspace(self, data, lab=None):
@@ -56,9 +48,44 @@ class LabSystem:
             lab
         )
 
-    # ---------------------------------
+    def _sync_selection(self, lab=None):
+
+        lab = self._get_lab(lab)
+        selected = self.workspace.get_selected_object(lab)
+
+        if selected is None:
+            self.state.clear_selected_object()
+        else:
+            self.state.set_selected_object(selected["id"])
+
+    # ----------------------------------------
+    # 실험실 선택
+    # ----------------------------------------
+
+    def select_lab(self, lab):
+
+        lab = str(lab).lower()
+
+        if lab not in ("micro", "macro"):
+            raise ValueError("micro 또는 macro만 선택할 수 있습니다.")
+
+        if lab != self.history_lab:
+
+            self.interaction.history.clear()
+            self.interaction.dragging = False
+            self.interaction.selected_id = None
+            self.history_lab = lab
+
+        self.workspace.select_lab(lab)
+        self.state.set_active_lab(lab)
+
+        self._sync_selection(lab)
+
+        return lab
+
+    # ----------------------------------------
     # 물질 및 도구 배치
-    # ---------------------------------
+    # ----------------------------------------
 
     def add_object(
         self,
@@ -83,14 +110,13 @@ class LabSystem:
         )
 
         self._save_workspace(data, lab)
-
         self.state.set_selected_object(obj["id"])
 
         return obj
 
-    # ---------------------------------
+    # ----------------------------------------
     # 물체 이동
-    # ---------------------------------
+    # ----------------------------------------
 
     def move_object(self, object_id, x, y, lab=None):
 
@@ -109,9 +135,9 @@ class LabSystem:
 
         return result
 
-    # ---------------------------------
+    # ----------------------------------------
     # 물체 선택
-    # ---------------------------------
+    # ----------------------------------------
 
     def select_object(self, object_id, lab=None):
 
@@ -123,11 +149,18 @@ class LabSystem:
             object_id
         )
 
-        if result:
+        # 실제 성공 여부를 확인한다.
+        success = (
+            isinstance(result, dict)
+            and result.get("success") is True
+        )
+
+        if success:
+
             self._save_workspace(data, lab)
             self.state.set_selected_object(object_id)
 
-        return result
+        return success
 
     def deselect_object(self, lab=None):
 
@@ -141,9 +174,9 @@ class LabSystem:
 
         return True
 
-    # ---------------------------------
-    # 드래그
-    # ---------------------------------
+    # ----------------------------------------
+    # 드래그 시작
+    # ----------------------------------------
 
     def begin_drag(
         self,
@@ -156,6 +189,14 @@ class LabSystem:
         lab = self._get_lab(lab)
         data = self._get_workspace(lab)
 
+        obj = data["objects"].get(object_id)
+
+        if obj is None or obj.get("locked", False):
+            return False
+
+        # 드래그 시작 전 상태를 실행 취소 기록에 저장한다.
+        self.interaction._save_history(data)
+
         result = self.interaction.begin_drag(
             data,
             object_id,
@@ -164,10 +205,20 @@ class LabSystem:
         )
 
         if result:
+
             self._save_workspace(data, lab)
             self.state.set_selected_object(object_id)
 
+        else:
+
+            if self.interaction.history:
+                self.interaction.history.pop()
+
         return result
+
+    # ----------------------------------------
+    # 드래그 이동
+    # ----------------------------------------
 
     def update_drag(self, mouse_x, mouse_y, lab=None):
 
@@ -185,13 +236,17 @@ class LabSystem:
 
         return result
 
+    # ----------------------------------------
+    # 드래그 종료
+    # ----------------------------------------
+
     def end_drag(self):
 
         return self.interaction.end_drag()
 
-    # ---------------------------------
-    # 삭제
-    # ---------------------------------
+    # ----------------------------------------
+    # 물체 삭제
+    # ----------------------------------------
 
     def delete_object(self, object_id, lab=None):
 
@@ -204,18 +259,15 @@ class LabSystem:
         )
 
         if result:
-            self._save_workspace(data, lab)
 
-            if self.state.get_status_summary()[
-                "selected_object"
-            ] == object_id:
-                self.state.clear_selected_object()
+            self._save_workspace(data, lab)
+            self._sync_selection(lab)
 
         return result
 
-    # ---------------------------------
-    # 복사 및 붙여넣기
-    # ---------------------------------
+    # ----------------------------------------
+    # 복사
+    # ----------------------------------------
 
     def copy_object(self, object_id, lab=None):
 
@@ -226,6 +278,10 @@ class LabSystem:
             data,
             object_id
         )
+
+    # ----------------------------------------
+    # 붙여넣기
+    # ----------------------------------------
 
     def paste_object(self, x=None, y=None, lab=None):
 
@@ -239,14 +295,15 @@ class LabSystem:
         )
 
         if obj is not None:
+
             self._save_workspace(data, lab)
             self.state.set_selected_object(obj["id"])
 
         return obj
 
-    # ---------------------------------
-    # 잠금 및 표시
-    # ---------------------------------
+    # ----------------------------------------
+    # 잠금
+    # ----------------------------------------
 
     def set_locked(self, object_id, locked=True, lab=None):
 
@@ -264,6 +321,10 @@ class LabSystem:
 
         return result
 
+    # ----------------------------------------
+    # 표시 및 숨김
+    # ----------------------------------------
+
     def set_visible(self, object_id, visible=True, lab=None):
 
         lab = self._get_lab(lab)
@@ -280,9 +341,9 @@ class LabSystem:
 
         return result
 
-    # ---------------------------------
+    # ----------------------------------------
     # 속성 수정
-    # ---------------------------------
+    # ----------------------------------------
 
     def update_properties(
         self,
@@ -305,32 +366,32 @@ class LabSystem:
 
         return result
 
-    # ---------------------------------
+    # ----------------------------------------
     # 실행 취소
-    # ---------------------------------
+    # ----------------------------------------
 
     def undo(self, lab=None):
 
         lab = self._get_lab(lab)
+
+        if lab != self.history_lab:
+            return False
+
         data = self._get_workspace(lab)
 
         result = self.interaction.undo(data)
 
         if result:
+
             self._save_workspace(data, lab)
 
-            selected = data.get("selection")
-
-            if selected is None:
-                self.state.clear_selected_object()
-            else:
-                self.state.set_selected_object(selected)
+            self._sync_selection(lab)
 
         return result
 
-    # ---------------------------------
+    # ----------------------------------------
     # 화면 확대 및 이동
-    # ---------------------------------
+    # ----------------------------------------
 
     def set_viewport(
         self,
@@ -349,9 +410,9 @@ class LabSystem:
             lab=lab
         )
 
-    # ---------------------------------
+    # ----------------------------------------
     # 격자 설정
-    # ---------------------------------
+    # ----------------------------------------
 
     def set_grid(self, enabled, lab=None):
 
@@ -362,9 +423,9 @@ class LabSystem:
             lab
         )
 
-    # ---------------------------------
+    # ----------------------------------------
     # 물체 목록
-    # ---------------------------------
+    # ----------------------------------------
 
     def get_objects(self, lab=None):
 
@@ -378,9 +439,9 @@ class LabSystem:
             self._get_lab(lab)
         )
 
-    # ---------------------------------
+    # ----------------------------------------
     # 화면 시각화
-    # ---------------------------------
+    # ----------------------------------------
 
     def render(self, lab=None):
 
@@ -413,24 +474,33 @@ class LabSystem:
 
         return result
 
-    # ---------------------------------
+    # ----------------------------------------
     # 환경 설정
-    # ---------------------------------
+    # ----------------------------------------
 
     def update_environment(self, values):
 
         report = self.validation.validate_environment(values)
 
         if not report["valid"]:
+
             raise ValueError(
                 "; ".join(report["errors"])
             )
 
         return self.state.update_environment(values)
 
-    # ---------------------------------
+    # ----------------------------------------
+    # 환경 조회
+    # ----------------------------------------
+
+    def get_environment(self):
+
+        return self.state.get_environment()
+
+    # ----------------------------------------
     # 상태 조회
-    # ---------------------------------
+    # ----------------------------------------
 
     def get_status(self):
 
@@ -440,14 +510,13 @@ class LabSystem:
             "macro": self.workspace.get_statistics("macro")
         }
 
-    # ---------------------------------
+    # ----------------------------------------
     # 전체 데이터 검사
-    # ---------------------------------
+    # ----------------------------------------
 
     def validate(self, lab=None):
 
         lab = self._get_lab(lab)
-
         data = self._get_workspace(lab)
 
         return self.validation.validate_all(
@@ -455,9 +524,9 @@ class LabSystem:
             environment=self.state.get_environment()
         )
 
-    # ---------------------------------
+    # ----------------------------------------
     # 작업 공간 초기화
-    # ---------------------------------
+    # ----------------------------------------
 
     def clear_workspace(self, lab=None):
 
@@ -465,7 +534,14 @@ class LabSystem:
 
         self.workspace.clear_workspace(lab)
 
+        self.interaction.history.clear()
+        self.interaction.selected_id = None
+        self.interaction.dragging = False
+        self.interaction.clipboard = None
+
         self.state.clear_selected_object()
+
+        self.history_lab = lab
 
         return True
 
