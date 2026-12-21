@@ -6,9 +6,9 @@ import plotly.graph_objects as go
 from engines.lab_system import create_lab_system
 
 
-# ============================================================
+# --------------------------------------------------
 # 페이지 설정
-# ============================================================
+# --------------------------------------------------
 
 st.set_page_config(
     page_title="Micro Lab",
@@ -18,12 +18,11 @@ st.set_page_config(
 
 st.title("⚛️ MICRO LAB")
 st.caption("원자와 분자의 움직임을 관찰하는 미시세계 실험실")
-st.markdown("---")
 
 
-# ============================================================
+# --------------------------------------------------
 # 통합 엔진 초기화
-# ============================================================
+# --------------------------------------------------
 
 if "lab_system" not in st.session_state:
     st.session_state.lab_system = create_lab_system()
@@ -32,64 +31,55 @@ lab_system = st.session_state.lab_system
 lab_system.select_lab("micro")
 
 
-# ============================================================
-# 입자 데이터 초기화
-# ============================================================
+# --------------------------------------------------
+# 입자 생성 함수
+# --------------------------------------------------
 
-if "micro_particles" not in st.session_state:
-    st.session_state.micro_particles = np.random.rand(40, 2)
-
-if "micro_velocities" not in st.session_state:
-    st.session_state.micro_velocities = (
-        np.random.randn(40, 2) * 0.01
-    )
-
-if "micro_engine_ids" not in st.session_state:
-    st.session_state.micro_engine_ids = []
-
-if "micro_engine_count" not in st.session_state:
-    st.session_state.micro_engine_count = 0
-
-if "micro_step_count" not in st.session_state:
-    st.session_state.micro_step_count = 0
-
-
-# ============================================================
-# 입자를 통합 엔진에 등록하는 함수
-# ============================================================
-
-def rebuild_micro_particles(count):
+def create_particles(count):
 
     lab_system.clear_workspace("micro")
 
-    particles = st.session_state.micro_particles
-    engine_ids = []
+    positions = np.random.rand(count, 2)
+    velocities = np.random.randn(count, 2) * 0.01
+
+    object_ids = []
 
     for i in range(count):
 
-        engine_obj = lab_system.add_object(
+        obj = lab_system.add_object(
             name=f"입자 {i + 1}",
             category="particle",
-            x=float(particles[i, 0] * 100),
-            y=float(particles[i, 1] * 100),
+            x=float(positions[i, 0]),
+            y=float(positions[i, 1]),
             properties={
-                "visual_color": "#42E8C4",
                 "visual_size": 13,
-                "visual_symbol": "circle",
-                "particle_index": i
+                "visual_color": "#42E8C4",
+                "visual_symbol": "circle"
             },
             lab="micro"
         )
 
-        engine_ids.append(engine_obj["id"])
+        object_ids.append(obj["id"])
 
-    st.session_state.micro_engine_ids = engine_ids
-    st.session_state.micro_engine_count = count
+    st.session_state.micro_particles = positions
+    st.session_state.micro_velocities = velocities
+    st.session_state.micro_object_ids = object_ids
 
 
-# ============================================================
+# --------------------------------------------------
+# 세션 상태
+# --------------------------------------------------
+
+if "micro_particles" not in st.session_state:
+    create_particles(40)
+
+if "micro_object_ids" not in st.session_state:
+    create_particles(40)
+
+
+# --------------------------------------------------
 # 실험 환경
-# ============================================================
+# --------------------------------------------------
 
 st.sidebar.header("🌡️ 실험 환경")
 
@@ -114,55 +104,45 @@ speed = st.sidebar.slider(
     value=1.0
 )
 
-thermal_factor = np.sqrt(temperature / 300)
+show_grid = st.sidebar.checkbox(
+    "격자 표시",
+    value=True
+)
+
+lab_system.set_grid(show_grid, "micro")
 
 
-# ============================================================
-# 입자 개수 변경 처리
-# ============================================================
+# --------------------------------------------------
+# 입자 개수 변경
+# --------------------------------------------------
 
 if len(st.session_state.micro_particles) != particle_count:
-
-    st.session_state.micro_particles = np.random.rand(
-        particle_count,
-        2
-    )
-
-    st.session_state.micro_velocities = (
-        np.random.randn(particle_count, 2) * 0.01
-    )
-
-    st.session_state.micro_engine_ids = []
-
-    st.session_state.micro_engine_count = 0
+    create_particles(particle_count)
 
 
-# ============================================================
-# 엔진과 입자 데이터 동기화
-# ============================================================
+# --------------------------------------------------
+# 환경 데이터 연결
+# --------------------------------------------------
 
-if (
-    len(st.session_state.micro_engine_ids) != particle_count
-    or st.session_state.micro_engine_count != particle_count
-):
+try:
 
-    rebuild_micro_particles(particle_count)
+    lab_system.update_environment({
+        "temperature": temperature
+    })
+
+except (ValueError, TypeError):
+    pass
 
 
-# ============================================================
-# 실험 정보 및 관찰 공간
-# ============================================================
+# --------------------------------------------------
+# 실험 공간
+# --------------------------------------------------
 
 st.subheader("🔬 입자 관찰 공간")
 
-col1, col2 = st.columns([3, 1])
+left, right = st.columns([3, 1])
 
-
-# ============================================================
-# 통합 엔진 시각화
-# ============================================================
-
-with col1:
+with left:
 
     render_result = lab_system.render("micro")
 
@@ -172,12 +152,15 @@ with col1:
             data=render_result.get("traces", [])
         )
 
-        bounds = render_result.get("bounds", {})
-
-        x_min = bounds.get("x_min", -10)
-        x_max = bounds.get("x_max", 110)
-        y_min = bounds.get("y_min", -10)
-        y_max = bounds.get("y_max", 110)
+        bounds = render_result.get(
+            "bounds",
+            {
+                "x_min": -0.1,
+                "x_max": 1.1,
+                "y_min": -0.1,
+                "y_max": 1.1
+            }
+        )
 
         fig.update_layout(
             height=520,
@@ -185,53 +168,44 @@ with col1:
             plot_bgcolor="#101820",
             font=dict(color="white"),
             xaxis=dict(
-                range=[x_min, x_max],
-                showgrid=True,
-                gridcolor="#344958",
-                zeroline=False,
-                title="X"
+                range=[
+                    min(-0.1, bounds["x_min"]),
+                    max(1.1, bounds["x_max"])
+                ],
+                title="X",
+                gridcolor="#344958"
             ),
             yaxis=dict(
-                range=[y_min, y_max],
-                showgrid=True,
+                range=[
+                    min(-0.1, bounds["y_min"]),
+                    max(1.1, bounds["y_max"])
+                ],
+                title="Y",
                 gridcolor="#344958",
-                zeroline=False,
-                scaleanchor="x",
-                title="Y"
+                scaleanchor="x"
             ),
             margin=dict(
                 l=20,
                 r=20,
                 t=20,
                 b=20
-            ),
-            showlegend=False
+            )
         )
 
         st.plotly_chart(
             fig,
-            use_container_width=True,
-            key="micro_lab_workspace"
+            use_container_width=True
         )
-
-        validation = render_result.get("validation", {})
-
-        for warning in validation.get("warnings", []):
-            st.warning(warning)
 
     else:
 
-        st.error("실험 공간을 표시하지 못했습니다.")
+        st.error("실험 공간을 표시할 수 없습니다.")
 
         for error in render_result.get("errors", []):
             st.write(error)
 
 
-# ============================================================
-# 실험 정보
-# ============================================================
-
-with col2:
+with right:
 
     st.markdown("### 📊 실험 정보")
 
@@ -251,34 +225,26 @@ with col2:
     )
 
     st.metric(
-        "진행 단계",
-        st.session_state.micro_step_count
+        "실험실",
+        "MICRO"
     )
 
-    st.markdown("---")
+    st.divider()
 
-    st.write("**관찰 대상**")
-
-    st.info("2D 입자 모델")
-
-    st.caption(
-        "입자 위치는 통합 작업 공간 엔진에서 관리합니다."
+    st.info(
+        "통합 엔진이 입자 위치와 시각화를 관리합니다."
     )
 
 
-# ============================================================
-# 실험 조작
-# ============================================================
+# --------------------------------------------------
+# 입자 운동
+# --------------------------------------------------
 
-st.markdown("---")
+st.divider()
+
 st.subheader("🎮 실험 조작")
 
 left, right = st.columns(2)
-
-
-# ============================================================
-# 입자 한 단계 이동
-# ============================================================
 
 with left:
 
@@ -287,11 +253,17 @@ with left:
         use_container_width=True
     ):
 
-        positions = st.session_state.micro_particles.copy()
+        positions = st.session_state.micro_particles
+        velocities = st.session_state.micro_velocities
+        object_ids = st.session_state.micro_object_ids
 
-        velocities = st.session_state.micro_velocities.copy()
+        thermal_factor = np.sqrt(temperature / 300)
 
-        movement = velocities * thermal_factor * speed
+        movement = (
+            velocities
+            * thermal_factor
+            * speed
+        )
 
         positions = positions + movement
 
@@ -299,39 +271,34 @@ with left:
 
         for axis in range(2):
 
-            below = positions[:, axis] < 0
-            above = positions[:, axis] > 1
+            for i in range(len(positions)):
 
-            positions[below, axis] = 0
-            positions[above, axis] = 1
+                if positions[i, axis] < 0:
 
-            velocities[below | above, axis] *= -1
+                    positions[i, axis] = 0
+                    velocities[i, axis] *= -1
 
-        # 엔진의 각 입자 위치 갱신
+                elif positions[i, axis] > 1:
 
-        for i, engine_id in enumerate(
-            st.session_state.micro_engine_ids
-        ):
+                    positions[i, axis] = 1
+                    velocities[i, axis] *= -1
+
+        # 통합 엔진에 새 위치 반영
+
+        for i, object_id in enumerate(object_ids):
 
             lab_system.move_object(
-                engine_id,
-                float(positions[i, 0] * 100),
-                float(positions[i, 1] * 100),
+                object_id,
+                float(positions[i, 0]),
+                float(positions[i, 1]),
                 lab="micro"
             )
 
         st.session_state.micro_particles = positions
-
         st.session_state.micro_velocities = velocities
-
-        st.session_state.micro_step_count += 1
 
         st.rerun()
 
-
-# ============================================================
-# 입자 초기화
-# ============================================================
 
 with right:
 
@@ -340,37 +307,44 @@ with right:
         use_container_width=True
     ):
 
-        st.session_state.micro_particles = np.random.rand(
-            particle_count,
-            2
-        )
-
-        st.session_state.micro_velocities = (
-            np.random.randn(particle_count, 2) * 0.01
-        )
-
-        st.session_state.micro_step_count = 0
-
-        rebuild_micro_particles(particle_count)
+        create_particles(particle_count)
 
         st.rerun()
 
 
-# ============================================================
-# 과학 정보
-# ============================================================
+# --------------------------------------------------
+# 실험실 상태
+# --------------------------------------------------
 
-st.markdown("---")
+st.divider()
+
+st.subheader("🧰 실험실 엔진 상태")
+
+status = lab_system.get_status()
+
+micro_status = status.get("micro", {})
+
+st.write("**Micro Lab 작업 공간 통계**")
+
+st.json(micro_status)
+
+
+# --------------------------------------------------
+# 과학 정보
+# --------------------------------------------------
+
+st.divider()
 
 st.subheader("📖 과학 정보")
 
 st.write("""
 - 온도가 높아지면 입자의 평균 운동 에너지가 증가합니다.
-- 이 화면은 입자 운동을 단순화한 2D 개념 모델입니다.
-- 입자 사이의 실제 분자간 힘과 충돌을 완전히 계산하지 않습니다.
-- 실제 원자와 분자의 양자역학적 움직임을 재현하는 시뮬레이션은 아닙니다.
+- 입자의 운동 속도는 온도와 운동 배율에 영향을 받습니다.
+- 입자가 실험 공간의 경계에 도달하면 반사됩니다.
+- 현재 모델은 단순화된 2D 입자 운동 모델입니다.
+- 실제 원자와 분자의 상호작용을 완전히 재현하지는 않습니다.
 """)
 
 st.caption(
-    "MY CHEMISTRY LAB · Micro Laboratory · Educational Simulation"
+    "MY CHEMISTRY LAB · Micro Laboratory · Unified Engine"
 )
