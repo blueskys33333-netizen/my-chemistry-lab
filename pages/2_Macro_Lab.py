@@ -1,14 +1,15 @@
 
 import streamlit as st
+import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 
 from engines.lab_system import create_lab_system
 
 
-# ==================================================
+# ============================================================
 # 페이지 설정
-# ==================================================
+# ============================================================
 
 st.set_page_config(
     page_title="Macro Lab",
@@ -16,10 +17,13 @@ st.set_page_config(
     layout="wide"
 )
 
+st.title("🧫 MACRO LAB")
+st.caption("거시세계 자유 실험실 · 2D Material Laboratory")
 
-# ==================================================
-# 통합 시스템 초기화
-# ==================================================
+
+# ============================================================
+# 통합 엔진 초기화
+# ============================================================
 
 if "lab_system" not in st.session_state:
     st.session_state.lab_system = create_lab_system()
@@ -28,29 +32,9 @@ lab_system = st.session_state.lab_system
 lab_system.select_lab("macro")
 
 
-# ==================================================
-# 기존 세션 데이터 초기화
-# ==================================================
-
-if "macro_objects" not in st.session_state:
-    st.session_state.macro_objects = []
-
-if "macro_tools" not in st.session_state:
-    st.session_state.macro_tools = []
-
-if "macro_running" not in st.session_state:
-    st.session_state.macro_running = False
-
-if "macro_time" not in st.session_state:
-    st.session_state.macro_time = 0.0
-
-if "experiment_history" not in st.session_state:
-    st.session_state.experiment_history = []
-
-
-# ==================================================
+# ============================================================
 # 물질 데이터베이스
-# ==================================================
+# ============================================================
 
 SUBSTANCES = {
     "물": {
@@ -136,6 +120,10 @@ SUBSTANCES = {
 }
 
 
+# ============================================================
+# 실험 도구 데이터베이스
+# ============================================================
+
 APPARATUS = [
     "비커",
     "삼각 플라스크",
@@ -153,32 +141,54 @@ APPARATUS = [
 ]
 
 
-# ==================================================
-# 기존 데이터 이전
-# ==================================================
+# ============================================================
+# 세션 데이터 초기화
+# ============================================================
 
-if "macro_workspace_migrated" not in st.session_state:
+if "macro_objects" not in st.session_state:
+    st.session_state.macro_objects = []
 
-    existing_objects = lab_system.get_objects("macro")
+if "macro_tools" not in st.session_state:
+    st.session_state.macro_tools = []
 
-    if not existing_objects:
+if "macro_tool_ids" not in st.session_state:
+    st.session_state.macro_tool_ids = []
 
-        for old_obj in st.session_state.macro_objects:
+if "macro_running" not in st.session_state:
+    st.session_state.macro_running = False
 
-            name = old_obj.get("name")
+if "macro_time" not in st.session_state:
+    st.session_state.macro_time = 0.0
 
-            if name not in SUBSTANCES:
+if "experiment_history" not in st.session_state:
+    st.session_state.experiment_history = []
+
+
+# ============================================================
+# 기존 물질을 통합 엔진으로 이전
+# ============================================================
+
+if "macro_engine_synced" not in st.session_state:
+
+    existing_engine_objects = lab_system.get_objects("macro")
+
+    # 엔진에 아직 물체가 없을 때 기존 세션 물체를 이전한다.
+    if not existing_engine_objects:
+
+        for obj in st.session_state.macro_objects:
+
+            info = SUBSTANCES.get(obj["name"])
+
+            if info is None:
                 continue
 
-            info = SUBSTANCES[name]
-
-            lab_system.add_object(
-                name=name,
+            engine_obj = lab_system.add_object(
+                name=obj["name"],
                 category="material",
-                x=old_obj.get("x", 50),
-                y=old_obj.get("y", 50),
+                x=obj["x"],
+                y=obj["y"],
                 properties={
-                    "amount": old_obj.get("amount", 10.0),
+                    "amount": obj["amount"],
                     "formula": info["formula"],
                     "molar_mass": info["molar_mass"],
                     "density": info["density"],
@@ -189,88 +199,30 @@ if "macro_workspace_migrated" not in st.session_state:
                 lab="macro"
             )
 
-        for index, tool in enumerate(
-            st.session_state.macro_tools
-        ):
+            obj["engine_id"] = engine_obj["id"]
 
-            lab_system.add_object(
-                name=tool,
-                category="tool",
-                x=10 + index * 5,
-                y=10,
-                properties={
-                    "visual_color": "#95a5a6",
-                    "visual_size": 20
-                },
-                lab="macro"
-            )
+    else:
+        # 이미 엔진에 물체가 있다면 기존 목록과 연결한다.
+        for obj in st.session_state.macro_objects:
 
-    st.session_state.macro_workspace_migrated = True
+            for engine_obj in existing_engine_objects:
 
+                position = engine_obj.get("position", {})
 
-# ==================================================
-# 통합 작업 공간 데이터 변환
-# ==================================================
+                if (
+                    engine_obj.get("name") == obj["name"]
+                    and position.get("x") == obj["x"]
+                    and position.get("y") == obj["y"]
+                ):
+                    obj["engine_id"] = engine_obj["id"]
+                    break
 
-def get_macro_objects():
-
-    objects = lab_system.get_objects("macro")
-
-    result = []
-
-    for obj in objects:
-
-        if obj["category"] != "material":
-            continue
-
-        position = obj["position"]
-        properties = obj.get("properties", {})
-
-        result.append({
-            "id": obj["id"],
-            "name": obj["name"],
-            "amount": properties.get("amount", 10.0),
-            "x": position["x"],
-            "y": position["y"]
-        })
-
-    return result
+    st.session_state.macro_engine_synced = True
 
 
-def get_macro_tools():
-
-    objects = lab_system.get_objects("macro")
-
-    return [
-        obj["name"]
-        for obj in objects
-        if obj["category"] == "tool"
-    ]
-
-
-def refresh_legacy_data():
-
-    st.session_state.macro_objects = get_macro_objects()
-    st.session_state.macro_tools = get_macro_tools()
-
-
-refresh_legacy_data()
-
-
-# ==================================================
-# 화면 제목
-# ==================================================
-
-st.title("🧫 MACRO LAB")
-
-st.caption(
-    "거시세계 자유 실험실 · 2D Material Laboratory"
-)
-
-
-# ==================================================
+# ============================================================
 # 사이드바 환경 설정
-# ==================================================
+# ============================================================
 
 with st.sidebar:
 
@@ -330,9 +282,9 @@ st.session_state.lab_pressure = pressure
 st.session_state.lab_volume = volume
 
 
-# ==================================================
+# ============================================================
 # 탭 구성
-# ==================================================
+# ============================================================
 
 tab1, tab2, tab3, tab4 = st.tabs([
     "🔬 실험 공간",
@@ -342,23 +294,24 @@ tab1, tab2, tab3, tab4 = st.tabs([
 ])
 
 
-# ==================================================
+# ============================================================
 # 실험 공간
-# ==================================================
+# ============================================================
 
 with tab1:
 
-    st.subheader("통합 2D 실험 공간")
+    st.subheader("무한 2D 실험 공간")
 
     st.caption(
-        "통합 작업 공간 엔진과 시각화 엔진을 사용합니다."
+        "통합 작업 공간 엔진과 시각화 엔진을 사용하는 "
+        "거시세계 실험 공간입니다."
     )
 
     left, right = st.columns([3, 1])
 
-    # ----------------------------------------------
-    # 오른쪽: 물질 배치
-    # ----------------------------------------------
+    # --------------------------------------------------------
+    # 물질 배치 메뉴
+    # --------------------------------------------------------
 
     with right:
 
@@ -397,7 +350,7 @@ with tab1:
 
             info = SUBSTANCES[substance]
 
-            lab_system.add_object(
+            engine_obj = lab_system.add_object(
                 name=substance,
                 category="material",
                 x=x,
@@ -414,149 +367,145 @@ with tab1:
                 lab="macro"
             )
 
-            refresh_legacy_data()
+            st.session_state.macro_objects.append({
+                "name": substance,
+                "amount": amount,
+                "x": x,
+                "y": y,
+                "engine_id": engine_obj["id"]
+            })
+
             st.rerun()
 
         st.divider()
 
-        # ------------------------------------------
-        # 배치 물질 선택 및 삭제
-        # ------------------------------------------
+        # ----------------------------------------------------
+        # 물질 삭제
+        # ----------------------------------------------------
 
-        current_objects = get_macro_objects()
-
-        if current_objects:
+        if st.session_state.macro_objects:
 
             selected_index = st.selectbox(
                 "배치된 물질 선택",
-                range(len(current_objects)),
+                range(len(st.session_state.macro_objects)),
                 format_func=lambda i:
-                    f"{i + 1}. {current_objects[i]['name']}"
+                    f"{i + 1}. "
+                    f"{st.session_state.macro_objects[i]['name']}"
             )
 
-            selected_obj = current_objects[selected_index]
+            selected_obj = (
+                st.session_state.macro_objects[selected_index]
+            )
 
-            if st.button("선택 물질 삭제"):
+            if st.button(
+                "선택 물질 제거",
+                use_container_width=True
+            ):
 
-                lab_system.delete_object(
-                    selected_obj["id"],
-                    lab="macro"
+                engine_id = selected_obj.get("engine_id")
+
+                if engine_id:
+                    lab_system.delete_object(
+                        engine_id,
+                        lab="macro"
+                    )
+
+                st.session_state.macro_objects.pop(
+                    selected_index
                 )
 
-                refresh_legacy_data()
                 st.rerun()
 
-        if st.button("전체 물질 제거"):
+        if st.button(
+            "전체 물질 제거",
+            use_container_width=True
+        ):
 
-            for obj in get_macro_objects():
+            lab_system.clear_workspace("macro")
 
-                lab_system.delete_object(
-                    obj["id"],
-                    lab="macro"
-                )
+            st.session_state.macro_objects = []
+            st.session_state.macro_tool_ids = []
+            st.session_state.macro_engine_synced = True
 
-            refresh_legacy_data()
             st.rerun()
 
-        st.divider()
-
-        # ------------------------------------------
-        # 선택 물체 정보
-        # ------------------------------------------
-
-        selected = lab_system.get_selected_object("macro")
-
-        if selected and selected["category"] == "material":
-
-            st.markdown("### 선택 물질 정보")
-
-            st.write("**이름:**", selected["name"])
-
-            st.write(
-                "**위치:**",
-                selected["position"]
-            )
-
-            st.write(
-                "**양:**",
-                selected["properties"].get("amount", 0),
-                "g"
-            )
-
-            if st.button("선택 해제"):
-
-                lab_system.deselect_object("macro")
-                st.rerun()
-
-    # ----------------------------------------------
-    # 왼쪽: 통합 시각화
-    # ----------------------------------------------
+    # --------------------------------------------------------
+    # 통합 엔진 시각화
+    # --------------------------------------------------------
 
     with left:
 
         render_result = lab_system.render("macro")
 
-        if not render_result["success"]:
+        fig = go.Figure()
 
-            st.error("실험 공간 데이터 검사에 실패했습니다.")
-
-            for error in render_result["errors"]:
-                st.write(f"- {error}")
-
-        else:
+        if render_result.get("success"):
 
             fig = go.Figure(
-                data=render_result["traces"]
+                data=render_result.get("traces", [])
             )
 
-            bounds = render_result["bounds"]
+            bounds = render_result.get("bounds", {})
+
+            x_min = bounds.get("x_min", 0)
+            x_max = bounds.get("x_max", 100)
+            y_min = bounds.get("y_min", 0)
+            y_max = bounds.get("y_max", 100)
 
             fig.update_layout(
                 height=550,
                 paper_bgcolor="#101820",
                 plot_bgcolor="#14232F",
                 font=dict(color="white"),
-                showlegend=True,
                 xaxis=dict(
-                    range=[
-                        bounds["x_min"],
-                        bounds["x_max"]
-                    ],
+                    range=[x_min, x_max],
                     title="X",
                     gridcolor="#344958",
-                    zerolinecolor="#607080"
+                    zerolinecolor="#607D8B"
                 ),
                 yaxis=dict(
-                    range=[
-                        bounds["y_min"],
-                        bounds["y_max"]
-                    ],
+                    range=[y_min, y_max],
                     title="Y",
                     gridcolor="#344958",
-                    zerolinecolor="#607080"
+                    zerolinecolor="#607D8B"
                 ),
                 margin=dict(
                     l=20,
                     r=20,
-                    t=30,
+                    t=20,
                     b=20
-                )
+                ),
+                showlegend=True
             )
 
             st.plotly_chart(
                 fig,
-                use_container_width=True
+                use_container_width=True,
+                key="macro_lab_workspace"
             )
 
-            if render_result["warnings"] if "warnings" in render_result else False:
-                for warning in render_result["warnings"]:
-                    st.warning(warning)
+            validation = render_result.get(
+                "validation",
+                {}
+            )
+
+            warnings = validation.get("warnings", [])
+
+            for warning in warnings:
+                st.warning(warning)
+
+        else:
+
+            st.error("실험 공간을 표시하지 못했습니다.")
+
+            for error in render_result.get("errors", []):
+                st.write(error)
+
+    # --------------------------------------------------------
+    # 시뮬레이션 제어
+    # --------------------------------------------------------
 
     st.divider()
-
-    # ----------------------------------------------
-    # 시뮬레이션 제어
-    # ----------------------------------------------
 
     st.subheader("시뮬레이션 제어")
 
@@ -570,10 +519,11 @@ with tab1:
         ):
 
             st.session_state.macro_running = True
+
             st.session_state.macro_time += time_speed
 
             st.success(
-                "시뮬레이션 시간이 한 단계 진행되었습니다."
+                "시뮬레이션 시간 단계가 진행되었습니다."
             )
 
     with b:
@@ -596,12 +546,14 @@ with tab1:
             use_container_width=True
         ):
 
-            st.session_state.macro_running = False
-            st.session_state.macro_time = 0.0
-
             lab_system.clear_workspace("macro")
 
-            refresh_legacy_data()
+            st.session_state.macro_running = False
+            st.session_state.macro_time = 0.0
+            st.session_state.macro_objects = []
+            st.session_state.macro_tool_ids = []
+            st.session_state.macro_engine_synced = True
+
             st.rerun()
 
     st.metric(
@@ -613,19 +565,23 @@ with tab1:
 
         st.session_state.experiment_history.append({
             "실험": "Macro Lab",
-            "배치 물질 수": len(get_macro_objects()),
+            "배치 물질 수": len(
+                st.session_state.macro_objects
+            ),
             "온도(K)": temperature,
             "압력(atm)": pressure,
             "부피(L)": volume,
             "시간": st.session_state.macro_time
         })
 
-        st.success("실험 상태를 기록했습니다.")
+        st.success(
+            "실험 상태를 기록했습니다."
+        )
 
 
-# ==================================================
+# ============================================================
 # 물질 보관함
-# ==================================================
+# ============================================================
 
 with tab2:
 
@@ -680,40 +636,15 @@ with tab2:
                 f"**상태:** {info['state']}"
             )
 
-            if st.button(
-                f"{name} 배치하기",
-                key=f"database_add_{name}"
-            ):
-
-                lab_system.add_object(
-                    name=name,
-                    category="material",
-                    x=50,
-                    y=50,
-                    properties={
-                        "amount": 10.0,
-                        "formula": info["formula"],
-                        "molar_mass": info["molar_mass"],
-                        "density": info["density"],
-                        "state": info["state"],
-                        "visual_color": info["color"],
-                        "visual_size": 25
-                    },
-                    lab="macro"
-                )
-
-                refresh_legacy_data()
-                st.success(f"{name} 배치 완료")
-
     st.caption(
         "물질 데이터는 참고용이며 온도와 압력에 따라 "
         "물질의 상태와 물성이 달라질 수 있습니다."
     )
 
 
-# ==================================================
+# ============================================================
 # 실험 도구
-# ==================================================
+# ============================================================
 
 with tab3:
 
@@ -730,44 +661,49 @@ with tab3:
 
         if st.button("도구를 실험실에 추가"):
 
-            existing_tools = get_macro_tools()
-
-            index = len(existing_tools)
-
-            lab_system.add_object(
+            tool_obj = lab_system.add_object(
                 name=selected_tool,
                 category="tool",
-                x=10 + index * 5,
-                y=10,
+                x=50,
+                y=50,
                 properties={
-                    "visual_color": "#95a5a6",
-                    "visual_size": 20
+                    "visual_color": "#95A5A6",
+                    "visual_size": 18,
+                    "apparatus": True
                 },
                 lab="macro"
             )
 
-            refresh_legacy_data()
+            st.session_state.macro_tools.append(
+                selected_tool
+            )
+
+            st.session_state.macro_tool_ids.append(
+                tool_obj["id"]
+            )
 
             st.success(
                 f"{selected_tool} 추가 완료"
             )
 
+            st.rerun()
+
     with col2:
 
         st.metric(
             "배치된 도구",
-            len(get_macro_tools())
+            len(st.session_state.macro_tools)
         )
 
     st.divider()
 
     st.subheader("현재 실험 장비")
 
-    current_tools = get_macro_tools()
+    if st.session_state.macro_tools:
 
-    if current_tools:
-
-        for i, tool in enumerate(current_tools):
+        for i, tool in enumerate(
+            st.session_state.macro_tools
+        ):
 
             st.write(
                 f"{i + 1}. 🧰 {tool}"
@@ -775,18 +711,16 @@ with tab3:
 
         if st.button("모든 도구 제거"):
 
-            all_objects = lab_system.get_objects("macro")
+            for tool_id in st.session_state.macro_tool_ids:
 
-            for obj in all_objects:
+                lab_system.delete_object(
+                    tool_id,
+                    lab="macro"
+                )
 
-                if obj["category"] == "tool":
+            st.session_state.macro_tools = []
+            st.session_state.macro_tool_ids = []
 
-                    lab_system.delete_object(
-                        obj["id"],
-                        lab="macro"
-                    )
-
-            refresh_legacy_data()
             st.rerun()
 
     else:
@@ -796,9 +730,9 @@ with tab3:
         )
 
 
-# ==================================================
+# ============================================================
 # 측정 및 분석
-# ==================================================
+# ============================================================
 
 with tab4:
 
@@ -822,6 +756,10 @@ with tab4:
     )
 
     st.divider()
+
+    # --------------------------------------------------------
+    # 이상기체 상태방정식
+    # --------------------------------------------------------
 
     st.subheader("이상기체 상태방정식")
 
@@ -861,13 +799,26 @@ with tab4:
 
     st.divider()
 
-    st.subheader("통합 작업 공간 물질 데이터")
+    # --------------------------------------------------------
+    # 배치 물질 데이터
+    # --------------------------------------------------------
 
-    current_objects = get_macro_objects()
+    st.subheader("배치 물질 데이터")
 
-    if current_objects:
+    if st.session_state.macro_objects:
 
-        df = pd.DataFrame(current_objects)
+        display_objects = []
+
+        for obj in st.session_state.macro_objects:
+
+            display_objects.append({
+                "물질": obj["name"],
+                "양(g)": obj["amount"],
+                "X": obj["x"],
+                "Y": obj["y"]
+            })
+
+        df = pd.DataFrame(display_objects)
 
         st.dataframe(
             df,
@@ -882,24 +833,34 @@ with tab4:
 
     st.divider()
 
-    st.subheader("통합 시스템 검사")
+    # --------------------------------------------------------
+    # 실험 기록
+    # --------------------------------------------------------
 
-    validation = lab_system.validate("macro")
+    st.subheader("실험 기록")
 
-    if validation["valid"]:
+    if st.session_state.experiment_history:
 
-        st.success(
-            "작업 공간 데이터 검사를 통과했습니다."
+        history_df = pd.DataFrame(
+            st.session_state.experiment_history
         )
+
+        st.dataframe(
+            history_df,
+            use_container_width=True
+        )
+
+        if st.button("실험 기록 전체 삭제"):
+
+            st.session_state.experiment_history = []
+
+            st.rerun()
 
     else:
 
-        st.error(
-            "작업 공간 데이터에 오류가 있습니다."
+        st.info(
+            "아직 저장된 실험 기록이 없습니다."
         )
-
-        for error in validation["errors"]:
-            st.write(f"- {error}")
 
     st.caption(
         "현재 기체 계산은 이상기체 근사 모델입니다. "
@@ -907,13 +868,12 @@ with tab4:
     )
 
 
-# ==================================================
+# ============================================================
 # 하단 정보
-# ==================================================
+# ============================================================
 
 st.divider()
 
 st.caption(
-    "MY CHEMISTRY LAB · Macro Laboratory · "
-    "Integrated Workspace Version"
+    "MY CHEMISTRY LAB · Macro Laboratory · Educational Simulation"
 )
